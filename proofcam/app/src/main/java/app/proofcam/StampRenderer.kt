@@ -44,14 +44,17 @@ object StampRenderer {
 
     const val ACCENT = 0xFF102F55.toInt() // navy
 
+    /** Horizontal squeeze on top of the condensed face: taller, narrower text like Timemark. */
+    private const val SQUEEZE = 0.8f
+
     // Condensed (tall, narrow) faces keep the stamp compact. Bundled so every phone renders alike.
     private var boldFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private var mediumFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
 
     fun init(ctx: Context) {
         try {
-            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_semibold)?.let { boldFace = it }
-            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_medium)?.let { mediumFace = it }
+            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_medium)?.let { boldFace = it }
+            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_regular)?.let { mediumFace = it }
         } catch (_: Exception) { }
     }
 
@@ -95,16 +98,17 @@ object StampRenderer {
 
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 0.066f * u
+            textSize = 0.078f * u
+            textScaleX = SQUEEZE
             typeface = boldFace
             setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
         }
         val datePaint = TextPaint(timePaint).apply {
-            textSize = 0.05f * u
+            textSize = 0.058f * u
             typeface = mediumFace
         }
         val addrPaint = TextPaint(datePaint).apply {
-            textSize = 0.045f * u
+            textSize = 0.05f * u
         }
         val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -122,11 +126,11 @@ object StampRenderer {
         val addrText = d.address ?: coordsText(d) ?: d.noLocationText
 
         // --- measure ---
-        val iconSize = 0.048f * u
-        val gap = 0.016f * u
+        val iconSize = 0.05f * u
+        val gap = 0.014f * u
         val textX = padX + iconSize + gap
         // Wrap the address instead of letting it run across a wide (landscape) photo.
-        val textW = minOf(width - textX - padX, 0.78f * u).toInt().coerceAtLeast(1)
+        val textW = minOf(width - textX - padX, 0.74f * u).toInt().coerceAtLeast(1)
         val addrLayout = StaticLayout.Builder.obtain(addrText, 0, addrText.length, addrPaint, textW)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, 1.0f)
@@ -158,17 +162,17 @@ object StampRenderer {
         drawIcon(canvas, CLOCK, x, rowCenter - iconSize / 2, iconSize, iconPaint)
         x += iconSize + gap
         canvas.drawText(timeText, x, baselineFor(rowCenter, timePaint), timePaint)
-        x += timePaint.measureText(timeText) + 0.024f * u
+        x += timePaint.measureText(timeText) + 0.02f * u
 
         val barW = 0.006f * u
         val barH = iconSize * 1.15f
-        x = drawBar(canvas, x, rowCenter, barW, barH, accentPaint) + 0.024f * u
+        x = drawBar(canvas, x, rowCenter, barW, barH, accentPaint) + 0.02f * u
 
         val calSize = iconSize * 0.92f
         drawIcon(canvas, CALENDAR, x, rowCenter - calSize / 2, calSize, iconPaint)
         x += calSize + gap
         canvas.drawText(dateText, x, baselineFor(rowCenter, datePaint), datePaint)
-        x += datePaint.measureText(dateText) + 0.024f * u
+        x += datePaint.measureText(dateText) + 0.02f * u
         drawBar(canvas, x, rowCenter, barW, barH, accentPaint)
 
         // --- row 2: pin + address ---
