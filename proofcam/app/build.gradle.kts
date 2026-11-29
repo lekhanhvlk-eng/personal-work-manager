@@ -56,6 +56,13 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Optional: point at pre-downloaded Robolectric android-all jars to run tests offline.
+        System.getenv("ROBOLECTRIC_DEPS_DIR")?.let { dir ->
+            unitTests.all {
+                it.systemProperty("robolectric.offline", "true")
+                it.systemProperty("robolectric.dependency.dir", dir)
+            }
+        }
     }
 }
 
