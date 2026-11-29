@@ -19,12 +19,25 @@ object AddressFormatter {
             .mapNotNull { it?.trim() }
             .filter { it.isNotEmpty() && !it.contains("Unnamed", true) }
             .distinct()
-        return parts.joinToString(", ").ifBlank { line }
+        return clean(parts.joinToString(", ")).ifBlank { line }
     }
 
-    fun clean(line: String): String =
-        line.replace(PLUS_CODE, "")
+    /** Long administrative words, shortened so the full address fits on two lines. */
+    private val ABBREVIATIONS = listOf(
+        "Thành phố " to "TP. ",
+        "Thị xã " to "TX. ",
+        "Thị trấn " to "TT. ",
+        "Phường " to "P. ",
+        "Quận " to "Q. ",
+        "Huyện " to "H. ",
+        "Tỉnh " to "",
+    )
+
+    fun clean(line: String): String {
+        var s = line.replace(PLUS_CODE, "")
             .replace(COUNTRY_SUFFIX, "")
             .replace(POSTAL, "")
-            .trim().trim(',').trim()
+        for ((long, short) in ABBREVIATIONS) s = s.replace(long, short)
+        return s.trim().trim(',').trim()
+    }
 }

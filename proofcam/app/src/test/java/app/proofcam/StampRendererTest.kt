@@ -40,6 +40,13 @@ class StampRendererTest {
         )
     }
 
+    @Test fun abbreviatesAdminWords() {
+        assertEquals(
+            "Khu dân cư Bắc sông Trà Khúc, P. Cẩm Thành, TP. Quảng Ngãi, Quảng Ngãi",
+            AddressFormatter.clean("Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi, Việt Nam")
+        )
+    }
+
     private fun render(w: Int, h: Int, d: StampData, name: String) {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -58,7 +65,7 @@ class StampRendererTest {
         val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
         render(1080, 1440, full, "portrait.png")
         render(1440, 1080, full, "landscape.png")
-        render(1080, 1440, full.copy(address = "Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi"), "long-address.png")
+        render(1080, 1440, full.copy(address = AddressFormatter.clean("Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi, Việt Nam")), "long-address.png")
         render(1080, 1440, full.copy(address = null), "offline.png")
         render(1080, 1440, StampData(time, null, null, null, null), "no-location.png")
     }

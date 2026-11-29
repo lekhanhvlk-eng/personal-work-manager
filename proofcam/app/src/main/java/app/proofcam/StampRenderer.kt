@@ -92,8 +92,10 @@ object StampRenderer {
         val timeText = SimpleDateFormat("HH:mm", Locale.US).format(d.timeMillis)
         val dateText = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(d.timeMillis)
         val dayText = weekday(d.timeMillis)
-        val addrText = d.address ?: if (d.lat != null) null else d.noLocationText
-        val coords = coordsText(d)
+        // Offline: no street name, so the coordinates take the address line.
+        val coordLine = coordsText(d)
+        val addrText = d.address ?: coordLine ?: d.noLocationText
+        val coords = if (d.address != null) coordLine else null
 
         // --- measure, bottom-up ---
         val iconSize = addrPaint.textSize * 1.05f
