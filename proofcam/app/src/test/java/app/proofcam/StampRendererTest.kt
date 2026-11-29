@@ -49,6 +49,7 @@ class StampRendererTest {
 
     private fun render(w: Int, h: Int, d: StampData, name: String) {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+        StampRenderer.init(org.robolectric.RuntimeEnvironment.getApplication())
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
@@ -82,6 +83,7 @@ class StampRendererTest {
         val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
         render(1080, 1440, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "portrait.png")
         render(1440, 1080, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "landscape.png")
+        render(1440, 1080, full.copy(address = "345 Phạm Văn Đồng, Bình Sơn, Quảng Ngãi"), "landscape-long.png")
         render(1080, 1440, full.copy(address = AddressFormatter.clean("Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi, Việt Nam")), "long-address.png")
         render(1080, 1440, full.copy(address = null), "offline.png")
         render(1080, 1440, StampData(time, null, null, null, null), "no-location.png")

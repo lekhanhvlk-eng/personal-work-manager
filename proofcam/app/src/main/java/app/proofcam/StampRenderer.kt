@@ -1,5 +1,6 @@
 package app.proofcam
 
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -13,6 +14,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.PathParser
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -41,6 +43,17 @@ data class StampData(
 object StampRenderer {
 
     const val ACCENT = 0xFF102F55.toInt() // navy
+
+    // Condensed (tall, narrow) faces keep the stamp compact. Bundled so every phone renders alike.
+    private var boldFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    private var mediumFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+
+    fun init(ctx: Context) {
+        try {
+            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_semibold)?.let { boldFace = it }
+            ResourcesCompat.getFont(ctx, R.font.roboto_condensed_medium)?.let { mediumFace = it }
+        } catch (_: Exception) { }
+    }
 
     private fun path(d: String): Path = PathParser.createPathFromPathData(d)
 
@@ -82,16 +95,16 @@ object StampRenderer {
 
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 0.05f * u
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = 0.066f * u
+            typeface = boldFace
             setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
         }
         val datePaint = TextPaint(timePaint).apply {
-            textSize = 0.037f * u
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 0.05f * u
+            typeface = mediumFace
         }
         val addrPaint = TextPaint(datePaint).apply {
-            textSize = 0.033f * u
+            textSize = 0.045f * u
         }
         val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -109,13 +122,14 @@ object StampRenderer {
         val addrText = d.address ?: coordsText(d) ?: d.noLocationText
 
         // --- measure ---
-        val iconSize = 0.042f * u
-        val gap = 0.02f * u
+        val iconSize = 0.048f * u
+        val gap = 0.016f * u
         val textX = padX + iconSize + gap
-        val textW = (width - textX - padX).toInt().coerceAtLeast(1)
+        // Wrap the address instead of letting it run across a wide (landscape) photo.
+        val textW = minOf(width - textX - padX, 0.78f * u).toInt().coerceAtLeast(1)
         val addrLayout = StaticLayout.Builder.obtain(addrText, 0, addrText.length, addrPaint, textW)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(0f, 1.1f)
+            .setLineSpacing(0f, 1.0f)
             .setIncludePad(false)
             .setMaxLines(2)
             .setEllipsize(TextUtils.TruncateAt.END)
@@ -123,7 +137,7 @@ object StampRenderer {
 
         val addrBottom = height - padBottom
         val addrTop = addrBottom - addrLayout.height
-        val rowGap = 0.028f * u
+        val rowGap = 0.02f * u
         val tfm = timePaint.fontMetrics
         val rowH = maxOf(iconSize, tfm.descent - tfm.ascent)
         val rowCenter = addrTop - rowGap - rowH / 2
@@ -144,17 +158,17 @@ object StampRenderer {
         drawIcon(canvas, CLOCK, x, rowCenter - iconSize / 2, iconSize, iconPaint)
         x += iconSize + gap
         canvas.drawText(timeText, x, baselineFor(rowCenter, timePaint), timePaint)
-        x += timePaint.measureText(timeText) + 0.032f * u
+        x += timePaint.measureText(timeText) + 0.024f * u
 
         val barW = 0.006f * u
-        val barH = iconSize * 1.05f
-        x = drawBar(canvas, x, rowCenter, barW, barH, accentPaint) + 0.032f * u
+        val barH = iconSize * 1.15f
+        x = drawBar(canvas, x, rowCenter, barW, barH, accentPaint) + 0.024f * u
 
         val calSize = iconSize * 0.92f
         drawIcon(canvas, CALENDAR, x, rowCenter - calSize / 2, calSize, iconPaint)
         x += calSize + gap
         canvas.drawText(dateText, x, baselineFor(rowCenter, datePaint), datePaint)
-        x += datePaint.measureText(dateText) + 0.032f * u
+        x += datePaint.measureText(dateText) + 0.024f * u
         drawBar(canvas, x, rowCenter, barW, barH, accentPaint)
 
         // --- row 2: pin + address ---
