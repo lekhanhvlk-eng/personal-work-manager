@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.LocationManager
-import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -55,7 +54,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
     private lateinit var tracker: LocationTracker
     private lateinit var cameraExecutor: ExecutorService
-    private val sound = MediaActionSound()
 
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -112,7 +110,6 @@ class MainActivity : AppCompatActivity() {
 
         cameraExecutor = Executors.newSingleThreadExecutor()
         tracker = LocationTracker(this) { runOnUiThread { refreshUi() } }
-        sound.load(MediaActionSound.SHUTTER_CLICK)
 
         b.btnShutter.setOnClickListener { takePhoto() }
         b.btnFlash.setOnClickListener { cycleFlash() }
@@ -156,7 +153,6 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         tracker.shutdown()
         cameraExecutor.shutdown()
-        sound.release()
     }
 
     /** Volume keys work as a shutter, like the stock camera. */
@@ -175,7 +171,9 @@ class MainActivity : AppCompatActivity() {
         b.stampOverlay.deviceRotation = deg
         // Turn the on-screen controls so they read upright, like the stock camera.
         val target = when (deg) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
-        listOf<View>(b.btnFlash, b.btnSwitch, b.thumb, b.zoomRow).forEach {
+        // Zoom chips turn individually; turning the whole row would push it off-screen.
+        val chips = (0 until b.zoomRow.childCount).map { b.zoomRow.getChildAt(it) }
+        (listOf<View>(b.btnFlash, b.btnSwitch, b.thumb) + chips).forEach {
             it.animate().rotation(target).setDuration(250).start()
         }
     }
@@ -334,6 +332,7 @@ class MainActivity : AppCompatActivity() {
                     marginStart = 2; marginEnd = 2
                 }
                 setOnClickListener { selectPreset(p) }
+                rotation = when (deviceRotation) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
             }
             b.zoomRow.addView(tv)
         }
@@ -433,7 +432,6 @@ class MainActivity : AppCompatActivity() {
         // Freeze time and place at the moment of the press.
         val stamp = currentStamp()
         b.btnShutter.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        sound.play(MediaActionSound.SHUTTER_CLICK)
         b.flashCurtain.animate().cancel()
         b.flashCurtain.alpha = 0.85f
         b.flashCurtain.animate().alpha(0f).setDuration(220).start()
@@ -480,33 +478,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadLastThumb() {
-        if (lastUri != null) return
         cameraExecutor.execute {
-            val uri = try {
-                contentResolver.query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    arrayOf(MediaStore.Images.Media._ID),
-                    "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
-                    arrayOf("${PhotoSaver.RELATIVE_PATH}%"),
-                    "${MediaStore.Images.Media.DATE_ADDED} DESC"
-                )?.use { c ->
-                    if (c.moveToFirst())
-                        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
-                    else null
-                }
-            } catch (_: Exception) { null }
-            if (uri != null) runOnUiThread { if (lastUri == null) showThumb(uri) }
+            val uri = PhotoStore.list(this, limit = 1).firstOrNull()?.uri
+            runOnUiThread {
+                if (uri != null) showThumb(uri)
+                else { lastUri = null; b.thumb.setImageDrawable(null) }
+            }
         }
     }
 
     private fun openLastPhoto() {
-        val uri = lastUri ?: return
-        try {
-            startActivity(
-                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/jpeg")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            )
-        } catch (_: Exception) { }
+        startActivity(Intent(this, GalleryActivity::class.java))
     }
 
     // ---------- status ----------
