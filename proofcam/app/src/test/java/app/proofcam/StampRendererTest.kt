@@ -61,10 +61,27 @@ class StampRendererTest {
         File(out, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun overlayFollowsLandscape() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        for (rot in listOf(90, 270)) {
+            val v = StampOverlayView(ctx)
+            v.data = StampData(time, "Đ. số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
+            v.deviceRotation = rot
+            v.layout(0, 0, 1080, 1440)
+            val bmp = Bitmap.createBitmap(1080, 1440, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(0xFF8899AA.toInt())
+            v.draw(c)
+            val out = File("build/stamp-preview").apply { mkdirs() }
+            File(out, "overlay-rot$rot.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
     @Test fun renderSamples() {
         val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
-        render(1080, 1440, full, "portrait.png")
-        render(1440, 1080, full, "landscape.png")
+        render(1080, 1440, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "portrait.png")
+        render(1440, 1080, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "landscape.png")
         render(1080, 1440, full.copy(address = AddressFormatter.clean("Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi, Việt Nam")), "long-address.png")
         render(1080, 1440, full.copy(address = null), "offline.png")
         render(1080, 1440, StampData(time, null, null, null, null), "no-location.png")

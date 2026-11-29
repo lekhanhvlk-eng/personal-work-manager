@@ -20,11 +20,15 @@ import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.View
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -42,7 +46,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import app.proofcam.databinding.ActivityMainBinding
 import java.util.concurrent.ExecutorService
+import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -57,6 +63,17 @@ class MainActivity : AppCompatActivity() {
     private var flashMode = ImageCapture.FLASH_MODE_OFF
     private var lastUri: Uri? = null
 
+    /** Physical rotation of the phone, clockwise: 0, 90 (left side up), 180, 270. */
+    private var deviceRotation = 0
+
+    /** Camera id of a separate ultra-wide back camera, if the phone exposes one to apps. */
+    private var ultraWideId: String? = null
+    private var ultraWideRatio = 0.5f
+    private var onUltraWide = false
+
+    private data class ZoomPreset(val label: String, val ratio: Float, val ultraWide: Boolean = false)
+    private var presets: List<ZoomPreset> = emptyList()
+
     private val ticker = object : Runnable {
         override fun run() {
             refreshUi()
@@ -68,13 +85,11 @@ class MainActivity : AppCompatActivity() {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
                 if (o == ORIENTATION_UNKNOWN) return
-                val r = when (o) {
-                    in 45 until 135 -> Surface.ROTATION_270
-                    in 135 until 225 -> Surface.ROTATION_180
-                    in 225 until 315 -> Surface.ROTATION_90
-                    else -> Surface.ROTATION_0
-                }
-                imageCapture?.targetRotation = r
+                // Hysteresis: only switch once clearly past the 45° boundary.
+                var diff = abs(o - deviceRotation) % 360
+                if (diff > 180) diff = 360 - diff
+                if (diff < 60) return
+                setDeviceRotation(((o + 45) / 90 * 90) % 360)
             }
         }
     }
@@ -104,6 +119,7 @@ class MainActivity : AppCompatActivity() {
         b.btnSwitch.setOnClickListener {
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
                 CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+            onUltraWide = false
             startCamera()
         }
         b.thumb.setOnClickListener { openLastPhoto() }
@@ -150,6 +166,25 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun setDeviceRotation(deg: Int) {
+        if (deg == deviceRotation) return
+        deviceRotation = deg
+        imageCapture?.targetRotation = surfaceRotation(deg)
+        b.stampOverlay.deviceRotation = deg
+        // Turn the on-screen controls so they read upright, like the stock camera.
+        val target = when (deg) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
+        listOf<View>(b.btnFlash, b.btnSwitch, b.thumb, b.zoomRow).forEach {
+            it.animate().rotation(target).setDuration(250).start()
+        }
+    }
+
+    private fun surfaceRotation(deg: Int) = when (deg) {
+        90 -> Surface.ROTATION_270
+        180 -> Surface.ROTATION_180
+        270 -> Surface.ROTATION_90
+        else -> Surface.ROTATION_0
     }
 
     // ---------- permissions ----------
@@ -216,20 +251,131 @@ class MainActivity : AppCompatActivity() {
                 .setFlashMode(flashMode)
                 .build()
 
-            val cameraSelector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            capture.targetRotation = surfaceRotation(deviceRotation)
+            ultraWideId = findUltraWide(provider)
+            val uwId = ultraWideId
+            val cameraSelector = if (onUltraWide && uwId != null && lensFacing == CameraSelector.LENS_FACING_BACK) {
+                CameraSelector.Builder().addCameraFilter { list -> list.filter { cameraId(it) == uwId } }.build()
+            } else {
+                onUltraWide = false
+                CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            }
             try {
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(this, cameraSelector, preview, capture)
                 imageCapture = capture
             } catch (e: Exception) {
+                if (onUltraWide) {
+                    onUltraWide = false
+                    ultraWideId = null
+                    startCamera()
+                    return@addListener
+                }
                 if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
                     lensFacing = CameraSelector.LENS_FACING_BACK
                     startCamera()
                 }
+                return@addListener
             }
+            setupZoomPresets()
             b.btnFlash.visibility =
                 if (camera?.cameraInfo?.hasFlashUnit() == true) View.VISIBLE else View.INVISIBLE
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    // ---------- zoom presets ----------
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun cameraId(info: CameraInfo): String? =
+        try { Camera2CameraInfo.from(info).cameraId } catch (_: Exception) { null }
+
+    /** A back camera whose field of view is wider than the main one (intrinsic zoom < 1). */
+    private fun findUltraWide(provider: ProcessCameraProvider): String? = try {
+        provider.availableCameraInfos
+            .filter { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+            .filter { it.intrinsicZoomRatio != CameraInfo.INTRINSIC_ZOOM_RATIO_UNKNOWN && it.intrinsicZoomRatio < 0.95f }
+            .minByOrNull { it.intrinsicZoomRatio }
+            ?.let { ultraWideRatio = it.intrinsicZoomRatio; cameraId(it) }
+    } catch (_: Exception) { null }
+
+    private fun setupZoomPresets() {
+        val cam = camera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val min = zs?.minZoomRatio ?: 1f
+        val max = zs?.maxZoomRatio ?: 1f
+        val list = mutableListOf<ZoomPreset>()
+        if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+            when {
+                onUltraWide -> list += ZoomPreset(fmt(ultraWideRatio), 1f, ultraWide = true)
+                min < 0.95f -> list += ZoomPreset(fmt(min), min)
+                ultraWideId != null -> list += ZoomPreset(fmt(ultraWideRatio), 1f, ultraWide = true)
+            }
+            if (!onUltraWide) {
+                list += ZoomPreset("1x", 1f)
+                if (max >= 2f) list += ZoomPreset("2x", 2f)
+                if (max >= 5f) list += ZoomPreset("5x", 5f) else if (max >= 4f) list += ZoomPreset("4x", 4f)
+            } else {
+                list += ZoomPreset("1x", 1f)
+                list += ZoomPreset("2x", 2f)
+            }
+        }
+        presets = list
+        b.zoomRow.removeAllViews()
+        b.zoomRow.visibility = if (list.size > 1) View.VISIBLE else View.INVISIBLE
+        val size = (32 * resources.displayMetrics.density).toInt()
+        for (p in list) {
+            val tv = TextView(this).apply {
+                text = p.label
+                textSize = 12f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(android.graphics.Color.WHITE)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                layoutParams = android.widget.LinearLayout.LayoutParams(size + size / 4, size).apply {
+                    marginStart = 2; marginEnd = 2
+                }
+                setOnClickListener { selectPreset(p) }
+            }
+            b.zoomRow.addView(tv)
+        }
+        cam.cameraInfo.zoomState.removeObservers(this)
+        cam.cameraInfo.zoomState.observe(this) { highlightZoom(it.zoomRatio) }
+        highlightZoom(zs?.zoomRatio ?: 1f)
+    }
+
+    private fun selectPreset(p: ZoomPreset) {
+        b.zoomRow.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        when {
+            p.ultraWide && !onUltraWide -> { onUltraWide = true; startCamera() }
+            !p.ultraWide && onUltraWide -> {
+                onUltraWide = false
+                pendingZoom = p.ratio
+                startCamera()
+            }
+            else -> camera?.cameraControl?.setZoomRatio(p.ratio)
+        }
+    }
+
+    private var pendingZoom: Float? = null
+
+    /** Lights up the preset closest below the current ratio and shows the live value on it. */
+    private fun highlightZoom(ratio: Float) {
+        pendingZoom?.let { z -> pendingZoom = null; camera?.cameraControl?.setZoomRatio(z); return }
+        val idx = presets.indices.lastOrNull { i ->
+            val p = presets[i]
+            if (onUltraWide) p.ultraWide else !p.ultraWide && ratio >= p.ratio - 0.05f
+        } ?: 0
+        for (i in presets.indices) {
+            val tv = b.zoomRow.getChildAt(i) as? TextView ?: continue
+            val sel = i == idx
+            tv.background = if (sel) ContextCompat.getDrawable(this, R.drawable.bg_chip_selected) else null
+            tv.setTextColor(if (sel) ContextCompat.getColor(this, R.color.accent) else android.graphics.Color.WHITE)
+            tv.text = if (sel && !presets[i].ultraWide) fmt(ratio) + "x" else presets[i].label
+        }
+    }
+
+    private fun fmt(r: Float): String {
+        val v = Math.round(r * 10) / 10f
+        return if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
     }
 
     private fun cycleFlash() {

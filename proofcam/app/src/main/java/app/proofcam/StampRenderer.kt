@@ -30,16 +30,35 @@ data class StampData(
 )
 
 /**
- * Draws the time / date / address block in the bottom-left corner.
- * All sizes are relative to the image's short side, so the live overlay and the
- * saved photo look identical whatever their pixel size.
+ * Compact two-line stamp in the bottom-left corner:
+ *
+ *   (clock) 15:53 | (calendar) 29/11/2026 |
+ *   (pin)   Đ. số 4, Cẩm Thành, Quảng Ngãi
+ *
+ * Sizes are relative to the image's short side, so the live overlay and the saved
+ * photo look identical whatever their pixel size or orientation.
  */
 object StampRenderer {
 
-    private const val ACCENT = 0xFFFFC531.toInt()
-    private val PIN_PATH: Path = PathParser.createPathFromPathData(
-        "M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7z" +
-            "M12,11.5c-1.38,0 -2.5,-1.12 -2.5,-2.5s1.12,-2.5 2.5,-2.5 2.5,1.12 2.5,2.5 -1.12,2.5 -2.5,2.5z"
+    const val ACCENT = 0xFF102F55.toInt() // navy
+
+    private fun path(d: String): Path = PathParser.createPathFromPathData(d)
+
+    private val PIN = path(
+        "M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7z"
+    )
+    private val PIN_HOLE = path(
+        "M12,11.5c-1.38,0 -2.5,-1.12 -2.5,-2.5s1.12,-2.5 2.5,-2.5 2.5,1.12 2.5,2.5 -1.12,2.5 -2.5,2.5z"
+    )
+    private val CLOCK = path(
+        "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2z" +
+            "M12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z" +
+            "M12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z"
+    )
+    private val CALENDAR = path(
+        "M19,4h-1V2h-2v2H8V2H6v2H5C3.89,4 3.01,4.9 3.01,6L3,20c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6" +
+            "C21,4.9 20.1,4 19,4zM19,20H5V10h14V20zM9,14H7v-2h2V14zM13,14h-2v-2h2V14zM17,14h-2v-2h2V14z" +
+            "M9,18H7v-2h2V18zM13,18h-2v-2h2V18zM17,18h-2v-2h2V18z"
     )
 
     private val WEEKDAYS = arrayOf(
@@ -51,137 +70,125 @@ object StampRenderer {
 
     fun coordsText(d: StampData): String? {
         if (d.lat == null || d.lng == null) return null
-        val base = String.format(Locale.US, "%.5f, %.5f", d.lat, d.lng)
-        return if (d.accuracyM != null) "$base  ·  ±${d.accuracyM.toInt()} m" else base
+        return String.format(Locale.US, "%.5f, %.5f", d.lat, d.lng)
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int, d: StampData) {
         val u = minOf(width, height).toFloat()
-        val pad = 0.05f * u
-        val shadowR = 0.008f * u
-        val shadowC = 0x73000000
+        val padX = 0.045f * u
+        val padBottom = 0.055f * u
+        val shadowR = 0.006f * u
+        val shadowC = 0x8C000000.toInt()
 
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 0.155f * u
+            textSize = 0.05f * u
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
+        }
+        val datePaint = TextPaint(timePaint).apply {
+            textSize = 0.037f * u
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            letterSpacing = -0.02f
-            setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
         }
-        val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        val addrPaint = TextPaint(datePaint).apply {
+            textSize = 0.033f * u
+        }
+        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 0.048f * u
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
         }
-        val dayPaint = TextPaint(datePaint).apply {
-            color = 0xE6FFFFFF.toInt()
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        }
-        val addrPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 0.043f * u
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
-        }
-        val coordPaint = TextPaint(addrPaint).apply {
-            color = 0xCCFFFFFF.toInt()
-            textSize = 0.031f * u
+        // Navy marks get a soft light halo so they stay visible on dark scenes.
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ACCENT
+            setShadowLayer(shadowR * 1.2f, 0f, 0f, 0xB3FFFFFF.toInt())
         }
 
         val timeText = SimpleDateFormat("HH:mm", Locale.US).format(d.timeMillis)
         val dateText = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(d.timeMillis)
-        val dayText = weekday(d.timeMillis)
         // Offline: no street name, so the coordinates take the address line.
-        val coordLine = coordsText(d)
-        val addrText = d.address ?: coordLine ?: d.noLocationText
-        val coords = if (d.address != null) coordLine else null
+        val addrText = d.address ?: coordsText(d) ?: d.noLocationText
 
-        // --- measure, bottom-up ---
-        val iconSize = addrPaint.textSize * 1.05f
-        val iconGap = 0.018f * u
-        val textW = (width - 2 * pad - iconSize - iconGap).toInt().coerceAtLeast(1)
+        // --- measure ---
+        val iconSize = 0.042f * u
+        val gap = 0.02f * u
+        val textX = padX + iconSize + gap
+        val textW = (width - textX - padX).toInt().coerceAtLeast(1)
+        val addrLayout = StaticLayout.Builder.obtain(addrText, 0, addrText.length, addrPaint, textW)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.1f)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
 
-        val addrLayout = addrText?.let {
-            StaticLayout.Builder.obtain(it, 0, it.length, addrPaint, textW)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.08f)
-                .setIncludePad(false)
-                .setMaxLines(2)
-                .setEllipsize(TextUtils.TruncateAt.END)
-                .build()
-        }
-        val coordFm = coordPaint.fontMetrics
-        val coordH = if (coords != null) coordFm.descent - coordFm.ascent else 0f
-        val lineGap = 0.014f * u
-
-        var y = height - pad
-        val coordBaseline = y - coordFm.descent
-        if (coords != null) y -= coordH + lineGap
-
-        val addrTop = if (addrLayout != null) y - addrLayout.height else y
-        if (addrLayout != null) y = addrTop - 0.022f * u
-
-        // Time block: big HH:mm | bar | date over weekday
+        val addrBottom = height - padBottom
+        val addrTop = addrBottom - addrLayout.height
+        val rowGap = 0.028f * u
         val tfm = timePaint.fontMetrics
-        // Use cap height (digits) rather than full ascent so the bar hugs the numerals.
-        val capH = -tfm.ascent * 0.72f
-        val timeBaseline = y
-        val blockTop = timeBaseline - capH
+        val rowH = maxOf(iconSize, tfm.descent - tfm.ascent)
+        val rowCenter = addrTop - rowGap - rowH / 2
+        val rowTop = rowCenter - rowH / 2
 
-        // --- background scrim, only as tall as needed ---
-        val scrimTop = (blockTop - 1.6f * pad).coerceAtLeast(0f)
-        val scrim = Paint().apply {
+        // --- light scrim, just behind the text ---
+        val scrimTop = (rowTop - 2.2f * padBottom).coerceAtLeast(0f)
+        canvas.drawRect(0f, scrimTop, width.toFloat(), height.toFloat(), Paint().apply {
             shader = LinearGradient(
                 0f, scrimTop, 0f, height.toFloat(),
-                intArrayOf(0x00000000, 0x40000000, 0x8C000000.toInt()),
-                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                intArrayOf(0x00000000, 0x26000000, 0x4D000000),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
             )
-        }
-        canvas.drawRect(0f, scrimTop, width.toFloat(), height.toFloat(), scrim)
+        })
 
-        // --- draw time block ---
-        val x0 = pad
-        canvas.drawText(timeText, x0, timeBaseline, timePaint)
-        val timeW = timePaint.measureText(timeText)
+        // --- row 1: clock time | calendar date | ---
+        var x = padX
+        drawIcon(canvas, CLOCK, x, rowCenter - iconSize / 2, iconSize, iconPaint)
+        x += iconSize + gap
+        canvas.drawText(timeText, x, baselineFor(rowCenter, timePaint), timePaint)
+        x += timePaint.measureText(timeText) + 0.032f * u
 
-        val barX = x0 + timeW + 0.035f * u
-        val barW = 0.009f * u
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT }
-        canvas.drawRoundRect(
-            RectF(barX, blockTop, barX + barW, timeBaseline), barW / 2, barW / 2, barPaint
-        )
+        val barW = 0.006f * u
+        val barH = iconSize * 1.05f
+        x = drawBar(canvas, x, rowCenter, barW, barH, accentPaint) + 0.032f * u
 
-        val colX = barX + barW + 0.03f * u
-        val dfm = datePaint.fontMetrics
-        canvas.drawText(dateText, colX, blockTop - dfm.ascent * 0.86f, datePaint)
-        canvas.drawText(dayText, colX, timeBaseline, dayPaint)
+        val calSize = iconSize * 0.92f
+        drawIcon(canvas, CALENDAR, x, rowCenter - calSize / 2, calSize, iconPaint)
+        x += calSize + gap
+        canvas.drawText(dateText, x, baselineFor(rowCenter, datePaint), datePaint)
+        x += datePaint.measureText(dateText) + 0.032f * u
+        drawBar(canvas, x, rowCenter, barW, barH, accentPaint)
 
-        // --- address with pin ---
-        if (addrLayout != null) {
-            val firstLineCenter = addrTop + (addrLayout.getLineBottom(0) - addrLayout.getLineTop(0)) / 2f
-            drawPin(canvas, x0, firstLineCenter - iconSize / 2, iconSize, shadowR)
-            canvas.save()
-            canvas.translate(x0 + iconSize + iconGap, addrTop)
-            addrLayout.draw(canvas)
-            canvas.restore()
-        }
-
-        // --- coordinates ---
-        if (coords != null) {
-            canvas.drawText(coords, x0 + iconSize + iconGap, coordBaseline, coordPaint)
-        }
+        // --- row 2: pin + address ---
+        val pinSize = iconSize * 1.15f
+        val firstLineCenter = addrTop + (addrLayout.getLineBottom(0) - addrLayout.getLineTop(0)) / 2f
+        drawPin(canvas, padX + (iconSize - pinSize) / 2, firstLineCenter - pinSize / 2, pinSize, accentPaint)
+        canvas.save()
+        canvas.translate(textX, addrTop)
+        addrLayout.draw(canvas)
+        canvas.restore()
     }
 
-    private fun drawPin(canvas: Canvas, x: Float, y: Float, size: Float, shadowR: Float) {
-        val p = Path(PIN_PATH).apply {
-            fillType = Path.FillType.EVEN_ODD
-            transform(Matrix().apply { setScale(size / 24f, size / 24f); postTranslate(x, y) })
-        }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ACCENT
-            setShadowLayer(shadowR, 0f, shadowR / 3, 0x73000000)
-        }
-        canvas.drawPath(p, paint)
+    /** Baseline that visually centres digits / capitals on [centerY]. */
+    private fun baselineFor(centerY: Float, p: Paint): Float {
+        val capH = -p.fontMetrics.ascent * 0.72f
+        return centerY + capH / 2
+    }
+
+    private fun drawBar(c: Canvas, x: Float, cy: Float, w: Float, h: Float, p: Paint): Float {
+        c.drawRoundRect(RectF(x, cy - h / 2, x + w, cy + h / 2), w / 2, w / 2, p)
+        return x + w
+    }
+
+    private fun drawIcon(c: Canvas, src: Path, x: Float, y: Float, size: Float, p: Paint) {
+        val m = Matrix().apply { setScale(size / 24f, size / 24f); postTranslate(x, y) }
+        val path = Path(src).apply { transform(m) }
+        c.drawPath(path, p)
+    }
+
+    private fun drawPin(c: Canvas, x: Float, y: Float, size: Float, accent: Paint) {
+        val m = Matrix().apply { setScale(size / 24f, size / 24f); postTranslate(x, y) }
+        val body = Path(PIN).apply { transform(m) }
+        val hole = Path(PIN_HOLE).apply { transform(m) }
+        c.drawPath(body, accent)
+        c.drawPath(hole, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
     }
 }

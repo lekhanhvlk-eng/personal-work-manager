@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="accent">#FFC531</color>
+    <color name="accent">#102F55</color>
     <color name="ok">#4ADE80</color>
     <color name="warn">#FBBF24</color>
     <color name="bad">#F87171</color>
     <color name="pill_bg">#33FFFFFF</color>
-    <color name="icon_bg">#1A6B5B</color>
+    <color name="icon_bg">#102F55</color>
 </resources>
