@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ProofCam</string>
+    <string name="shutter">Chụp</string>
+    <string name="flash">Đèn flash</string>
+    <string name="switch_camera">Đổi camera</string>
+    <string name="last_photo">Ảnh vừa chụp</string>
+    <string name="need_camera">Cần quyền Camera để chụp ảnh.</string>
+    <string name="need_location">Chưa có quyền vị trí — ảnh sẽ không có địa chỉ.</string>
+    <string name="open_settings">Mở cài đặt</string>
+    <string name="loc_waiting">Đang định vị…</string>
+    <string name="loc_off">Định vị đang tắt — chạm để bật</string>
+    <string name="loc_denied">Chưa cấp quyền vị trí</string>
+    <string name="manual_time">Giờ máy đang chỉnh tay</string>
+    <string name="save_failed">Lưu ảnh thất bại</string>
+</resources>

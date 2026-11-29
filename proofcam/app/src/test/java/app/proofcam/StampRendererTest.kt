@@ -1,0 +1,65 @@
+package app.proofcam
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.util.Calendar
+import java.util.TimeZone
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class StampRendererTest {
+
+    private val time = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh")).apply {
+        set(2026, Calendar.NOVEMBER, 29, 14, 6, 0)
+    }.timeInMillis
+
+    @Test fun weekdayIsVietnamese() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+        assertEquals("Chủ nhật", StampRenderer.weekday(time))
+    }
+
+    @Test fun cleansGeocoderLine() {
+        assertEquals(
+            "12 Đường số 4, Cẩm Thành, Quảng Ngãi",
+            AddressFormatter.clean("12 Đường số 4, Cẩm Thành, Quảng Ngãi 570000, Việt Nam")
+        )
+        assertEquals(
+            "Cẩm Thành, Quảng Ngãi",
+            AddressFormatter.clean("4R6V+2C Cẩm Thành, Quảng Ngãi, Vietnam")
+        )
+    }
+
+    private fun render(w: Int, h: Int, d: StampData, name: String) {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(0xFF9FB4C7.toInt(), 0xFFD9D2C5.toInt(), 0xFF8A8F86.toInt()),
+                null, Shader.TileMode.CLAMP)
+        })
+        StampRenderer.draw(c, w, h, d)
+        val out = File("build/stamp-preview").apply { mkdirs() }
+        File(out, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun renderSamples() {
+        val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
+        render(1080, 1440, full, "portrait.png")
+        render(1440, 1080, full, "landscape.png")
+        render(1080, 1440, full.copy(address = "Khu dân cư Bắc sông Trà Khúc, Phường Cẩm Thành, Thành phố Quảng Ngãi, Tỉnh Quảng Ngãi"), "long-address.png")
+        render(1080, 1440, full.copy(address = null), "offline.png")
+        render(1080, 1440, StampData(time, null, null, null, null), "no-location.png")
+    }
+}
