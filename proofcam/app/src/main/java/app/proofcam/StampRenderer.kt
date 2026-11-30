@@ -49,6 +49,17 @@ object StampRenderer {
     /** Horizontal squeeze on top of the condensed face: taller, narrower text like Timemark. */
     private const val SQUEEZE = 0.8f
 
+    enum class Style {
+        /** (clock) HH:mm | (calendar) date |  over  (pin) address. */
+        COMPACT,
+        /** COMPACT squeezed harder, address wraps sooner. */
+        NARROW,
+        /** Big time, navy bar, date over weekday beside it, address below (Timemark-like block). */
+        CLASSIC,
+    }
+
+    @Volatile var style: Style = Style.CLASSIC
+
     // Condensed (tall, narrow) faces keep the stamp compact. Bundled so every phone renders alike.
     private var boldFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private var mediumFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
@@ -91,8 +102,13 @@ object StampRenderer {
         return String.format(Locale.US, "%.5f, %.5f", d.lat, d.lng)
     }
 
-    fun draw(canvas: Canvas, width: Int, height: Int, d: StampData) {
-        val u = minOf(width, height).toFloat()
+    fun draw(canvas: Canvas, width: Int, height: Int, d: StampData, style: Style = this.style) {
+        if (style == Style.CLASSIC) return drawClassic(canvas, width, height, d)
+        val narrow = style == Style.NARROW
+        val sq = if (narrow) 0.7f else SQUEEZE
+        val k = if (narrow) 1.08f else 1f
+        val u0 = minOf(width, height).toFloat()
+        val u = u0 * k
         val padX = 0.045f * u
         val padBottom = 0.055f * u
         val shadowR = 0.006f * u
@@ -101,7 +117,7 @@ object StampRenderer {
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 0.078f * u
-            textScaleX = SQUEEZE
+            textScaleX = sq
             typeface = boldFace
             setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
         }
@@ -125,14 +141,14 @@ object StampRenderer {
         val timeText = SimpleDateFormat(if (d.showSeconds) "HH:mm:ss" else "HH:mm", Locale.US).format(d.timeMillis)
         val dateText = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(d.timeMillis)
         // Offline: no street name, so the coordinates take the address line.
-        val addrText = d.address ?: coordsText(d) ?: d.noLocationText
+        val addrText = keepPlacesWhole(d.address ?: coordsText(d) ?: d.noLocationText)
 
         // --- measure ---
         val iconSize = 0.05f * u
         val gap = 0.014f * u
         val textX = padX + iconSize + gap
         // Wrap the address instead of letting it run across a wide (landscape) photo.
-        val textW = minOf(width - textX - padX, 0.74f * u).toInt().coerceAtLeast(1)
+        val textW = minOf(width - textX - padX, (if (narrow) 0.6f else 0.74f) * u0).toInt().coerceAtLeast(1)
         val addrLayout = StaticLayout.Builder.obtain(addrText, 0, addrText.length, addrPaint, textW)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, 1.0f)
@@ -188,6 +204,96 @@ object StampRenderer {
     }
 
     /**
+     * Tall, narrow block:
+     *
+     *   08:02 | 30/11/2026
+     *         | Thứ hai
+     *   (pin) 974 Đ. Quang Trung, Cẩm Thành,
+     *         Quảng Ngãi
+     */
+    private fun drawClassic(canvas: Canvas, width: Int, height: Int, d: StampData) {
+        val u = minOf(width, height).toFloat()
+        val padX = 0.045f * u
+        val padBottom = 0.05f * u
+        val shadowR = 0.006f * u
+        val shadowC = 0x8C000000.toInt()
+
+        fun paint(size: Float, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size
+            textScaleX = SQUEEZE
+            typeface = face
+            setShadowLayer(shadowR, 0f, shadowR / 3, shadowC)
+        }
+        val timePaint = paint(0.165f * u, boldFace)
+        val secPaint = paint(0.07f * u, boldFace)
+        val datePaint = paint(0.054f * u, mediumFace)
+        val addrPaint = paint(0.05f * u, mediumFace)
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ACCENT
+            setShadowLayer(shadowR * 1.2f, 0f, 0f, 0xB3FFFFFF.toInt())
+        }
+
+        val timeText = SimpleDateFormat("HH:mm", Locale.US).format(d.timeMillis)
+        val secText = if (d.showSeconds) SimpleDateFormat(":ss", Locale.US).format(d.timeMillis) else null
+        val dateText = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(d.timeMillis)
+        val dayText = weekday(d.timeMillis)
+        val addrText = keepPlacesWhole(d.address ?: coordsText(d) ?: d.noLocationText)
+
+        // --- address (bottom) ---
+        val pinSize = 0.05f * u
+        val pinGap = 0.012f * u
+        val textX = padX + pinSize + pinGap
+        val textW = minOf(width - textX - padX, 0.62f * u).toInt().coerceAtLeast(1)
+        val addrLayout = StaticLayout.Builder.obtain(addrText, 0, addrText.length, addrPaint, textW)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.0f)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+        val addrTop = height - padBottom - addrLayout.height
+
+        // --- time block ---
+        val capH = -timePaint.fontMetrics.ascent * 0.72f
+        val timeBaseline = addrTop - 0.03f * u
+        val blockTop = timeBaseline - capH
+
+        val scrimTop = (blockTop - 2f * padBottom).coerceAtLeast(0f)
+        canvas.drawRect(0f, scrimTop, width.toFloat(), height.toFloat(), Paint().apply {
+            shader = LinearGradient(
+                0f, scrimTop, 0f, height.toFloat(),
+                intArrayOf(0x00000000, 0x26000000, 0x4D000000),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+        })
+
+        var x = padX
+        canvas.drawText(timeText, x, timeBaseline, timePaint)
+        x += timePaint.measureText(timeText)
+        if (secText != null) {
+            canvas.drawText(secText, x, timeBaseline, secPaint)
+            x += secPaint.measureText(secText)
+        }
+        x += 0.026f * u
+        val barW = 0.008f * u
+        drawBar(canvas, x, (blockTop + timeBaseline) / 2, barW, capH, accentPaint)
+        x += barW + 0.026f * u
+
+        val dateCap = -datePaint.fontMetrics.ascent * 0.72f
+        canvas.drawText(dateText, x, blockTop + dateCap, datePaint)
+        canvas.drawText(dayText, x, timeBaseline, datePaint)
+
+        // --- pin + address ---
+        val firstLineCenter = addrTop + (addrLayout.getLineBottom(0) - addrLayout.getLineTop(0)) / 2f
+        drawPin(canvas, padX, firstLineCenter - pinSize / 2, pinSize, accentPaint)
+        canvas.save()
+        canvas.translate(textX, addrTop)
+        addrLayout.draw(canvas)
+        canvas.restore()
+    }
+
+    /**
      * Maps an upright canvas of [contentSize] onto a camera buffer whose [crop] region must be
      * rotated clockwise by [rotationDegrees] to be viewed upright (as a video player does).
      */
@@ -203,6 +309,13 @@ object StampRenderer {
         }
         return m to android.util.Size(cw, ch)
     }
+
+    /**
+     * Wrap only after commas: spaces inside "Cẩm Thành" become non-breaking so a place name is
+     * never split across lines. A part too long for one line still breaks inside.
+     */
+    fun keepPlacesWhole(text: String): String =
+        text.split(", ").joinToString(", ") { it.replace(' ', '\u00A0') }
 
     /** Baseline that visually centres digits / capitals on [centerY]. */
     private fun baselineFor(centerY: Float, p: Paint): Float {

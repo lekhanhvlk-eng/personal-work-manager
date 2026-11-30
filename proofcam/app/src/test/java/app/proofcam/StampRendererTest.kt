@@ -100,6 +100,17 @@ class StampRendererTest {
         }
     }
 
+    @Test fun styleOptions() {
+        val d = StampData(time, "974 Đ. Quang Trung, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
+        for (st in StampRenderer.Style.values()) {
+            StampRenderer.style = st
+            render(1080, 1440, d, "style-${st.name.lowercase()}.png")
+            render(1440, 1080, d, "style-${st.name.lowercase()}-land.png")
+            render(1080, 1440, d.copy(showSeconds = true), "style-${st.name.lowercase()}-video.png")
+        }
+        StampRenderer.style = StampRenderer.Style.CLASSIC
+    }
+
     @Test fun renderSamples() {
         val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
         render(1080, 1440, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "portrait.png")
