@@ -44,9 +44,9 @@ class GalleryActivity : AppCompatActivity() {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         reload()
-        if (!it) Toast.makeText(this, R.string.gallery_partial, Toast.LENGTH_LONG).show()
+        if (!it.values.all { ok -> ok }) Toast.makeText(this, R.string.gallery_partial, Toast.LENGTH_LONG).show()
     }
 
     private val deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
@@ -84,7 +84,7 @@ class GalleryActivity : AppCompatActivity() {
         askedPermission = savedInstanceState?.getBoolean("asked") ?: false
         if (!PhotoStore.canSeeAll(this) && !askedPermission) {
             askedPermission = true
-            permLauncher.launch(PhotoStore.readPermission)
+            permLauncher.launch(PhotoStore.readPermissions)
         }
         reload(savedInstanceState?.getInt("pos") ?: 0)
     }
@@ -123,7 +123,7 @@ class GalleryActivity : AppCompatActivity() {
         val p = current()
         if (p == null) { b.title.text = ""; b.subtitle.text = ""; return }
         b.title.text = "${b.pager.currentItem + 1} / ${photos.size}"
-        b.subtitle.text = StampRenderer.weekday(p.takenAt) + ", " +
+        b.subtitle.text = (if (p.isVideo) "Video · " else "") + StampRenderer.weekday(p.takenAt) + ", " +
             SimpleDateFormat("dd/MM/yyyy  HH:mm", Locale.US).format(p.takenAt)
     }
 
@@ -139,7 +139,7 @@ class GalleryActivity : AppCompatActivity() {
     // ---------- actions ----------
 
     private fun share(p: PhotoStore.Photo) {
-        val send = Intent(Intent.ACTION_SEND).setType("image/jpeg")
+        val send = Intent(Intent.ACTION_SEND).setType(mime(p))
             .putExtra(Intent.EXTRA_STREAM, p.uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, getString(R.string.share)))
@@ -148,11 +148,13 @@ class GalleryActivity : AppCompatActivity() {
     private fun openExternal(p: PhotoStore.Photo) {
         try {
             startActivity(
-                Intent(Intent.ACTION_VIEW).setDataAndType(p.uri, "image/jpeg")
+                Intent(Intent.ACTION_VIEW).setDataAndType(p.uri, mime(p))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
         } catch (_: Exception) { }
     }
+
+    private fun mime(p: PhotoStore.Photo) = if (p.isVideo) "video/mp4" else "image/jpeg"
 
     private fun confirmDelete(p: PhotoStore.Photo) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -181,7 +183,7 @@ class GalleryActivity : AppCompatActivity() {
 
     // ---------- pages ----------
 
-    private inner class Holder(val image: ZoomImageView) : RecyclerView.ViewHolder(image.parent as View) {
+    private inner class Holder(val image: ZoomImageView, val play: View) : RecyclerView.ViewHolder(image.parent as View) {
         var key: String? = null
     }
 
@@ -191,19 +193,22 @@ class GalleryActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_photo, parent, false)
             val img = v.findViewById<ZoomImageView>(R.id.image)
+            val play = v.findViewById<View>(R.id.play)
             img.onSingleTap = { toggleBars() }
-            return Holder(img)
+            play.setOnClickListener { current()?.let { openExternal(it) } }
+            return Holder(img, play)
         }
 
         override fun onBindViewHolder(h: Holder, position: Int) {
             val p = photos[position]
             val key = p.uri.toString()
             h.key = key
+            h.play.visibility = if (p.isVideo) View.VISIBLE else View.GONE
             val cached = cache.get(key)
             if (cached != null) { h.image.setImageBitmap(cached); return }
             h.image.setImageDrawable(null)
             io.execute {
-                val bmp = PhotoStore.load(this@GalleryActivity, p.uri, maxSide) ?: return@execute
+                val bmp = PhotoStore.load(this@GalleryActivity, p.uri, maxSide, p.isVideo) ?: return@execute
                 cache.put(key, bmp)
                 runOnUiThread { if (h.key == key) h.image.setImageBitmap(bmp) }
             }

@@ -79,6 +79,27 @@ class StampRendererTest {
         }
     }
 
+    /** Simulates a camera buffer + rotation metadata, as a video player would show it. */
+    @Test fun videoFrameStampIsUpright() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))
+        StampRenderer.init(org.robolectric.RuntimeEnvironment.getApplication())
+        val d = StampData(time, "Đ. số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f, showSeconds = true)
+        for (rot in listOf(90, 0, 270)) {
+            val buf = Bitmap.createBitmap(1440, 1080, Bitmap.Config.ARGB_8888)
+            val c = Canvas(buf)
+            c.drawColor(0xFF667788.toInt())
+            val (m, size) = StampRenderer.bufferMatrix(android.graphics.Rect(0, 0, 1440, 1080), rot, false)
+            c.save(); c.concat(m)
+            StampRenderer.draw(c, size.width, size.height, d)
+            c.restore()
+            val shown = Bitmap.createBitmap(buf, 0, 0, buf.width, buf.height,
+                android.graphics.Matrix().apply { postRotate(rot.toFloat()) }, true)
+            File("build/stamp-preview", "video-rot$rot.png").outputStream().use {
+                shown.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+    }
+
     @Test fun renderSamples() {
         val full = StampData(time, "12 Đường số 4, Cẩm Thành, Quảng Ngãi", 15.12063, 108.80412, 6f)
         render(1080, 1440, full.copy(address = "Đ. số 4, Cẩm Thành, Quảng Ngãi"), "portrait.png")

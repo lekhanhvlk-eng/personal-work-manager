@@ -2,13 +2,18 @@ package app.proofcam
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PorterDuff
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Size
@@ -26,7 +31,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -34,6 +41,16 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.effects.OverlayEffect
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -44,6 +61,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import app.proofcam.databinding.ActivityMainBinding
+import java.text.SimpleDateFormat
 import java.util.concurrent.ExecutorService
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -68,6 +86,18 @@ class MainActivity : AppCompatActivity() {
     private var ultraWideId: String? = null
     private var ultraWideRatio = 0.5f
     private var onUltraWide = false
+
+    private enum class Mode { PHOTO, VIDEO }
+    private var mode = Mode.PHOTO
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    private var torchOn = false
+    private var overlayEffect: OverlayEffect? = null
+    private val effectThread by lazy { HandlerThread("stamp-overlay").apply { start() } }
+
+    private val audioPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) Toast.makeText(this, R.string.no_audio, Toast.LENGTH_LONG).show()
+    }
 
     private data class ZoomPreset(val label: String, val ratio: Float, val ultraWide: Boolean = false)
     private var presets: List<ZoomPreset> = emptyList()
@@ -112,7 +142,9 @@ class MainActivity : AppCompatActivity() {
         cameraExecutor = Executors.newSingleThreadExecutor()
         tracker = LocationTracker(this) { runOnUiThread { refreshUi() } }
 
-        b.btnShutter.setOnClickListener { takePhoto() }
+        b.btnShutter.setOnClickListener { onShutter() }
+        b.modePhoto.setOnClickListener { setMode(Mode.PHOTO) }
+        b.modeVideo.setOnClickListener { setMode(Mode.VIDEO) }
         b.btnFlash.setOnClickListener { cycleFlash() }
         b.btnSwitch.setOnClickListener {
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
@@ -145,6 +177,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        recording?.stop()
         tracker.stop()
         orientationListener.disable()
         b.root.removeCallbacks(ticker)
@@ -154,19 +187,22 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         tracker.shutdown()
         cameraExecutor.shutdown()
+        overlayEffect?.close()
+        effectThread.quitSafely()
     }
 
     /** Volume keys work as a shutter, like the stock camera. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (event.repeatCount == 0) takePhoto()
+            if (event.repeatCount == 0) onShutter()
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
     private fun setDeviceRotation(deg: Int) {
-        if (deg == deviceRotation) return
+        // The video's orientation is fixed when recording starts.
+        if (deg == deviceRotation || recording != null) return
         deviceRotation = deg
         imageCapture?.targetRotation = surfaceRotation(deg)
         b.stampOverlay.deviceRotation = deg
@@ -244,13 +280,34 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
                 .build()
-            val capture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setResolutionSelector(captureSelector)
-                .setFlashMode(flashMode)
-                .build()
-
-            capture.targetRotation = surfaceRotation(deviceRotation)
+            val group = UseCaseGroup.Builder().addUseCase(preview)
+            var capture: ImageCapture? = null
+            var video: VideoCapture<Recorder>? = null
+            if (mode == Mode.VIDEO) {
+                // 4:3 like the viewfinder (1440x1080 at Full HD), so what you frame is what is recorded.
+                val recorder = Recorder.Builder()
+                    .setAspectRatio(AspectRatio.RATIO_4_3)
+                    .setQualitySelector(
+                        QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
+                    )
+                    .build()
+                video = VideoCapture.withOutput(recorder).also {
+                    it.targetRotation = surfaceRotation(deviceRotation)
+                    group.addUseCase(it)
+                }
+                // Burn the stamp into every recorded frame.
+                group.addEffect(overlayEffect ?: createOverlayEffect().also { overlayEffect = it })
+            } else {
+                capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setResolutionSelector(captureSelector)
+                    .setFlashMode(flashMode)
+                    .build()
+                    .also {
+                        it.targetRotation = surfaceRotation(deviceRotation)
+                        group.addUseCase(it)
+                    }
+            }
             ultraWideId = findUltraWide(provider)
             val uwId = ultraWideId
             val cameraSelector = if (onUltraWide && uwId != null && lensFacing == CameraSelector.LENS_FACING_BACK) {
@@ -261,8 +318,10 @@ class MainActivity : AppCompatActivity() {
             }
             try {
                 provider.unbindAll()
-                camera = provider.bindToLifecycle(this, cameraSelector, preview, capture)
+                camera = provider.bindToLifecycle(this, cameraSelector, group.build())
                 imageCapture = capture
+                videoCapture = video
+                torchOn = false
             } catch (e: Exception) {
                 if (onUltraWide) {
                     onUltraWide = false
@@ -277,6 +336,7 @@ class MainActivity : AppCompatActivity() {
                 return@addListener
             }
             setupZoomPresets()
+            updateFlashIcon()
             b.btnFlash.visibility =
                 if (camera?.cameraInfo?.hasFlashUnit() == true) View.VISIBLE else View.INVISIBLE
         }, ContextCompat.getMainExecutor(this))
@@ -379,19 +439,122 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cycleFlash() {
+        if (mode == Mode.VIDEO) {
+            torchOn = !torchOn
+            camera?.cameraControl?.enableTorch(torchOn)
+            updateFlashIcon()
+            return
+        }
         flashMode = when (flashMode) {
             ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
             ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
             else -> ImageCapture.FLASH_MODE_OFF
         }
         imageCapture?.flashMode = flashMode
+        updateFlashIcon()
+    }
+
+    private fun updateFlashIcon() {
         b.btnFlash.setImageResource(
-            when (flashMode) {
+            if (mode == Mode.VIDEO) {
+                if (torchOn) R.drawable.ic_flash_on else R.drawable.ic_flash_off
+            } else when (flashMode) {
                 ImageCapture.FLASH_MODE_AUTO -> R.drawable.ic_flash_auto
                 ImageCapture.FLASH_MODE_ON -> R.drawable.ic_flash_on
                 else -> R.drawable.ic_flash_off
             }
         )
+    }
+
+    // ---------- photo / video mode ----------
+
+    private fun onShutter() = if (mode == Mode.VIDEO) toggleRecording() else takePhoto()
+
+    private fun setMode(m: Mode) {
+        if (recording != null || m == mode) return
+        mode = m
+        if (m == Mode.VIDEO && !granted(Manifest.permission.RECORD_AUDIO)) {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        val on = ContextCompat.getColor(this, android.R.color.white)
+        val off = 0x80FFFFFF.toInt()
+        b.modePhoto.setTextColor(if (m == Mode.PHOTO) on else off)
+        b.modeVideo.setTextColor(if (m == Mode.VIDEO) on else off)
+        b.btnShutter.setBackgroundResource(if (m == Mode.VIDEO) R.drawable.shutter_video else R.drawable.shutter)
+        b.modeRow.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        refreshUi()
+        startCamera()
+    }
+
+    private fun createOverlayEffect(): OverlayEffect {
+        val effect = OverlayEffect(
+            CameraEffect.VIDEO_CAPTURE, 0, Handler(effectThread.looper)
+        ) { t -> Log.w("ProofCam", "overlay effect", t) }
+        effect.setOnDrawListener { frame ->
+            val canvas = frame.overlayCanvas
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            val (m, size) = StampRenderer.bufferMatrix(frame.cropRect, frame.rotationDegrees, frame.isMirroring)
+            canvas.save()
+            canvas.concat(m)
+            StampRenderer.draw(canvas, size.width, size.height, currentStamp().copy(showSeconds = true))
+            canvas.restore()
+            true
+        }
+        return effect
+    }
+
+    @SuppressLint("MissingPermission") // RECORD_AUDIO is checked right before enabling audio.
+    private fun toggleRecording() {
+        recording?.let { it.stop(); return }
+        val vc = videoCapture ?: return
+        val now = System.currentTimeMillis()
+        val name = "ProofCam_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.mp4")
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, PhotoSaver.RELATIVE_PATH)
+        }
+        val opts = MediaStoreOutputOptions.Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(values)
+            .apply { if (tracker.isFresh()) tracker.location?.let { setLocation(it) } }
+            .build()
+        vc.targetRotation = surfaceRotation(deviceRotation)
+        var pending = vc.output.prepareRecording(this, opts)
+        if (granted(Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
+        b.btnShutter.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        recording = pending.start(ContextCompat.getMainExecutor(this)) { onRecordEvent(it) }
+        setRecordingUi(true)
+    }
+
+    private fun onRecordEvent(ev: VideoRecordEvent) {
+        when (ev) {
+            is VideoRecordEvent.Status -> {
+                val sec = ev.recordingStats.recordedDurationNanos / 1_000_000_000
+                b.recTimer.text = String.format(Locale.US, "● %02d:%02d", sec / 60, sec % 60)
+            }
+            is VideoRecordEvent.Finalize -> {
+                recording = null
+                setRecordingUi(false)
+                val uri = ev.outputResults.outputUri
+                if (uri != Uri.EMPTY) showThumb(uri)
+                if (ev.hasError() && uri == Uri.EMPTY) {
+                    Toast.makeText(this, getString(R.string.video_failed) + " (${ev.error})", Toast.LENGTH_LONG).show()
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun setRecordingUi(on: Boolean) {
+        b.btnShutter.setBackgroundResource(if (on) R.drawable.shutter_recording else R.drawable.shutter_video)
+        b.recTimer.text = "● 00:00"
+        b.recTimer.visibility = if (on) View.VISIBLE else View.GONE
+        listOf<View>(b.modeRow, b.btnSwitch, b.thumb).forEach {
+            it.isEnabled = !on
+            it.animate().alpha(if (on) 0f else 1f).setDuration(150).start()
+        }
+        b.modePhoto.isEnabled = !on
+        b.modeVideo.isEnabled = !on
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -495,7 +658,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- status ----------
 
     private fun refreshUi() {
-        b.stampOverlay.data = currentStamp(live = true)
+        b.stampOverlay.data = currentStamp(live = true).copy(showSeconds = mode == Mode.VIDEO)
 
         val (text, color) = when {
             !hasLocationPerm() -> getString(R.string.loc_denied) to R.color.bad

@@ -15,33 +15,42 @@ import androidx.exifinterface.media.ExifInterface
 /** Lists and loads the photos in DCIM/ProofCam. */
 object PhotoStore {
 
-    data class Photo(val uri: Uri, val takenAt: Long)
+    data class Photo(val uri: Uri, val takenAt: Long, val isVideo: Boolean = false)
 
-    val readPermission: String =
-        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
-        else Manifest.permission.READ_EXTERNAL_STORAGE
+    val readPermissions: Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
     /**
      * Without the read permission Android only shows photos this install saved;
      * with it, also those from before a reinstall.
      */
-    fun canSeeAll(ctx: Context) =
-        ContextCompat.checkSelfPermission(ctx, readPermission) == PackageManager.PERMISSION_GRANTED
+    fun canSeeAll(ctx: Context) = readPermissions.all {
+        ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+    }
 
+    /** Photos and videos in DCIM/ProofCam, newest first. */
     fun list(ctx: Context, limit: Int = Int.MAX_VALUE): List<Photo> {
         val out = ArrayList<Photo>()
-        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        out += query(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, limit)
+        out += query(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, limit)
+        out.sortByDescending { it.takenAt }
+        return if (out.size > limit) out.subList(0, limit) else out
+    }
+
+    private fun query(ctx: Context, base: Uri, video: Boolean, limit: Int): List<Photo> {
+        val out = ArrayList<Photo>()
         try {
             ctx.contentResolver.query(
                 base,
-                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED),
-                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
                 arrayOf("${PhotoSaver.RELATIVE_PATH}%"),
-                "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_ADDED} DESC"
+                "${MediaStore.MediaColumns.DATE_TAKEN} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC"
             )?.use { c ->
                 while (c.moveToNext() && out.size < limit) {
                     val taken = c.getLong(1).takeIf { it > 0 } ?: (c.getLong(2) * 1000)
-                    out += Photo(ContentUris.withAppendedId(base, c.getLong(0)), taken)
+                    out += Photo(ContentUris.withAppendedId(base, c.getLong(0)), taken, video)
                 }
             }
         } catch (_: Exception) { }
@@ -49,7 +58,13 @@ object PhotoStore {
     }
 
     /** Decodes [uri] upright, downsampled so its longer side is about [maxSide] px. */
-    fun load(ctx: Context, uri: Uri, maxSide: Int): Bitmap? = try {
+    fun load(ctx: Context, uri: Uri, maxSide: Int, isVideo: Boolean = false): Bitmap? =
+        if (isVideo) try {
+            ctx.contentResolver.loadThumbnail(uri, android.util.Size(maxSide, maxSide), null)
+        } catch (_: Exception) { null }
+        else loadImage(ctx, uri, maxSide)
+
+    private fun loadImage(ctx: Context, uri: Uri, maxSide: Int): Bitmap? = try {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }

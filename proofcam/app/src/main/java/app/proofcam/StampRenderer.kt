@@ -29,6 +29,8 @@ data class StampData(
     val accuracyM: Float?,
     /** Text shown instead of the address when there is no fix yet. */
     val noLocationText: String = "Không có định vị",
+    /** Videos show a running HH:mm:ss clock. */
+    val showSeconds: Boolean = false,
 )
 
 /**
@@ -120,7 +122,7 @@ object StampRenderer {
             setShadowLayer(shadowR * 1.2f, 0f, 0f, 0xB3FFFFFF.toInt())
         }
 
-        val timeText = SimpleDateFormat("HH:mm", Locale.US).format(d.timeMillis)
+        val timeText = SimpleDateFormat(if (d.showSeconds) "HH:mm:ss" else "HH:mm", Locale.US).format(d.timeMillis)
         val dateText = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(d.timeMillis)
         // Offline: no street name, so the coordinates take the address line.
         val addrText = d.address ?: coordsText(d) ?: d.noLocationText
@@ -183,6 +185,23 @@ object StampRenderer {
         canvas.translate(textX, addrTop)
         addrLayout.draw(canvas)
         canvas.restore()
+    }
+
+    /**
+     * Maps an upright canvas of [contentSize] onto a camera buffer whose [crop] region must be
+     * rotated clockwise by [rotationDegrees] to be viewed upright (as a video player does).
+     */
+    fun bufferMatrix(crop: android.graphics.Rect, rotationDegrees: Int, mirroring: Boolean): Pair<Matrix, android.util.Size> {
+        val swap = rotationDegrees % 180 != 0
+        val cw = if (swap) crop.height() else crop.width()
+        val ch = if (swap) crop.width() else crop.height()
+        val m = Matrix().apply {
+            postTranslate(-cw / 2f, -ch / 2f)
+            if (mirroring) postScale(-1f, 1f)
+            postRotate(-rotationDegrees.toFloat())
+            postTranslate(crop.exactCenterX(), crop.exactCenterY())
+        }
+        return m to android.util.Size(cw, ch)
     }
 
     /** Baseline that visually centres digits / capitals on [centerY]. */

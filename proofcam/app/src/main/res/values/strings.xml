@@ -20,4 +20,10 @@
     <string name="gallery_empty">Chưa có ảnh nào trong DCIM/ProofCam</string>
     <string name="gallery_partial">Chỉ hiện ảnh chụp từ lần cài này. Cấp quyền Ảnh để xem tất cả.</string>
     <string name="delete_confirm">Xóa ảnh này?</string>
+    <string name="play">Phát video</string>
+    <string name="mode_photo">ẢNH</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="no_audio">Chưa có quyền micro: video sẽ không có tiếng.</string>
+    <string name="video_failed">Quay video thất bại</string>
+    <string name="video_saved">Đã lưu video</string>
 </resources>
